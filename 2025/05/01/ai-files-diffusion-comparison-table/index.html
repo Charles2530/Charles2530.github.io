@@ -684,7 +684,7 @@
         <div class="label text-third-text-color text-sm">Categories</div>
     </a>
     <a class="item tag-count-item flex flex-col justify-center items-center w-20" href="/archives">
-        <div class="number text-2xl sm:text-xl text-second-text-color font-semibold">607</div>
+        <div class="number text-2xl sm:text-xl text-second-text-color font-semibold">619</div>
         <div class="label text-third-text-color text-sm">Posts</div>
     </a>
 </div>
@@ -796,12 +796,12 @@
     
     
         <span class="article-wordcount article-meta-item">
-            <i class="fa-regular fa-typewriter"></i>&nbsp;<span>2.7k Words</span>
+            <i class="fa-regular fa-typewriter"></i>&nbsp;<span>3.6k Words</span>
         </span>
     
     
         <span class="article-min2read article-meta-item">
-            <i class="fa-regular fa-clock"></i>&nbsp;<span>9 Mins</span>
+            <i class="fa-regular fa-clock"></i>&nbsp;<span>12 Mins</span>
         </span>
     
     
@@ -872,6 +872,20 @@
 <td>路径、时间采样、条件注入都要重新设计</td>
 <td>新训练 latent flow、视频或多模态生成底座</td>
 </tr>
+<tr>
+<td>VAE-free / pixel-space diffusion</td>
+<td>新底座训练，或 latent-to-pixel 后训练</td>
+<td>VAE 重建瓶颈和部署端 decode</td>
+<td>像素 pre-training 慢，token、目标、噪声与 decoder 都要重新设计</td>
+<td>小字、纹理、局部编辑敏感，或已有强 latent checkpoint 的图像系统</td>
+</tr>
+<tr>
+<td>DINO / VFM representation alignment</td>
+<td>通常需要训练或微调</td>
+<td>表示学习和语义一致性</td>
+<td>只约束视觉特征，不直接解决文本、物理和运动</td>
+<td>DiT 加速训练、视频 LoRA 微调、参考图视频一致性</td>
+</tr>
 </tbody>
 </table>
 <h2 id="不重训时先把采样器榨干"><a class="markdownIt-Anchor" href="#不重训时先把采样器榨干"></a> 不重训时，先把采样器榨干</h2>
@@ -891,11 +905,18 @@
 <p>Flow Matching 把生成看成从噪声分布到数据分布的一条连续路径，并让模型直接学习路径上的速度场。它的吸引力在于训练目标和 ODE 采样方向更贴近，少步采样、蒸馏和视频 latent 生成都更容易围绕这套方向场组织。</p>
 <p>Rectified Flow 和 Rectified Diffusion 的核心不是简单宣称“直线最好”，而是问一条从噪声到数据的路径能不能被训练得更容易积分。路径越弯，粗步长越容易偏离；路径更可积，少步生成才更自然。这个视角解释了为什么很多新底座会把速度预测、flow 目标、rectified 路径和 DiT / latent 表示放在一起考虑。</p>
 <p>但它不是旧扩散模型的万能替代品。新的路径目标会影响时间采样、损失权重、条件注入、CFG 行为和蒸馏接口。对视频尤其如此：减少采样步数只是总成本的一部分，时空 token、注意力缓存、条件编码器和解码器同样可能成为瓶颈。</p>
+<h2 id="瓶颈在-vae-时看表示空间"><a class="markdownIt-Anchor" href="#瓶颈在-vae-时看表示空间"></a> 瓶颈在 VAE 时，看表示空间</h2>
+<p>Latent diffusion 的核心收益来自压缩。VAE 把高分辨率图像变成更短的 latent 网格，后面的 U-Net 或 DiT 才能承受训练和采样成本。这个收益有上限：VAE reconstruction 会先决定小字、细线、纹理和局部编辑背景能保留多少，生成模型很难凭空补回编码时已经损坏的细节。</p>
+<p>VAE-free pixel-space diffusion 把这层瓶颈拿掉。PixelGen 的选择是保留简单的像素空间 DiT 接口，用 LPIPS 和 DINO 感知监督把训练目标拉向 perceptual manifold，避免模型平均用力去拟合不可感知的像素扰动。PixelDiT 的选择是改架构，把全局语义交给 patch-level DiT，把局部纹理交给 pixel-level DiT，再用 compaction 控制 attention 成本。</p>
+<p><a href="/2026/09/26/ai-files-paper-deep-dives-diffusion-z-image-pixel/">Z-Image-Pixel</a> 补上了第三种工程路线：先在 latent space 预训练，再迁移权重做 pixel post-training。它的受控实验把两边都设成相同的 <span class="katex"><span class="katex-mathml"><math><semantics><mrow><mn>64</mn><mo>×</mo><mn>64</mn></mrow><annotation encoding="application/x-tex">64\times64</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.72777em;vertical-align:-0.08333em;"></span><span class="mord">6</span><span class="mord">4</span><span class="mspace" style="margin-right:0.2222222222222222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222222222222222em;"></span></span><span class="base"><span class="strut" style="height:0.64444em;vertical-align:0em;"></span><span class="mord">6</span><span class="mord">4</span></span></span></span> token grid，并使用超过 20B 图文对，pixel pre-training 在 matched compute 下仍收敛更慢。这个结果说明 VAE 不只是压缩计算，也提供了更容易优化的 learned representation。因而 VAE-free 可以是最终生成器和部署形态，不必要求整个训练历史从未使用 VAE。</p>
+<p>这一路线适合先问四个问题：任务是否真的受 VAE 细节损失限制；是从头 pixel pre-training，还是复用强 latent checkpoint；训练预算能否覆盖像素空间更高的优化难度；最终服务延迟是被 VAE decode 卡住，还是被 denoiser 前向、CFG 分支和采样步数卡住。答案若偏向后者，VAE-free 不会自动变成最快路线。Z-Image-Pixel 的结果也显示，单独改成 pixel output 只有约 1.10x 加速，3x-5x 级收益还依赖 larger patch 与少步蒸馏。</p>
 <h2 id="按约束选而不是按名气选"><a class="markdownIt-Anchor" href="#按约束选而不是按名气选"></a> 按约束选，而不是按名气选</h2>
 <p>已有 Stable Diffusion 或同类模型，目标是把线上延迟从几秒压到一秒左右，先试 DPM-Solver++、Euler、Heun 和更合适的时间表。这个阶段的收益最快，也最容易保持 LoRA、ControlNet、adapter 和 prompt 工作流的兼容。</p>
 <p>目标是实时预览、草图探索、slider 拖动时即时反馈，优先考虑 LCM、Consistency 或少步蒸馏模型。它们不一定是最终质量答案，但很适合把交互速度做起来。</p>
 <p>目标是一步高质量生成，且能承担训练预算和失败分析，才进入 DMD2、Phased DMD、Rectified Diffusion 这类路线。这里不要期待一个 solver 参数解决问题，需要配套的训练、判别信号、教师、正则和评估集。</p>
 <p>目标是从头训练视频、多模态或 latent flow 底座，Flow Matching / Rectified 路线更值得认真评估。它们改的是生成路径和速度场，不是只换最后的采样器；因此要把模型结构、数据、条件控制和部署成本放在同一张表里算。</p>
+<p>目标是摆脱 VAE 对文字、纹理和局部编辑的限制，才进入 VAE-free / pixel-space 路线。从头训练新底座，可以评估 PixelGen 的感知监督或 PixelDiT 的双层级架构；已经有强 latent checkpoint，则应优先评估 latent-to-pixel post-training，避免重复支付大规模 pixel pre-training 的优化成本。验收时要同时看重建敏感区域、生成质量、NFE、GFLOPs、显存峰值、VAE decode 占比和端到端延迟。</p>
+<p>目标是让视频微调更快、更稳，或者让主体跨帧不容易漂，可以考虑 REPA、CREPA、Align4Gen、RefAlign 这类 DINO / VFM representation alignment。这里的 VFM 指 Vision Foundation Model。它们通常不改变 sampler，也不必增加推理成本；代价是训练中多了冻结编码器前向、层选择、loss 权重和抽帧策略。验收时不要只看 DINO 相似度，要同时看运动幅度、prompt alignment、身份一致性和人评。</p>
 <h2 id="验收看失败桶"><a class="markdownIt-Anchor" href="#验收看失败桶"></a> 验收看失败桶</h2>
 <p>方法对照最后要落在失败桶，而不是落在论文名。至少保留六类样本：普通短 prompt、长 prompt、多主体关系、细小文字和纹理、强条件控制、seed 多样性。视频还要额外看运动一致性、遮挡恢复、镜头切换和长时漂移。</p>
 <p>性能也要按系统口径记录：网络评估次数、单次前向耗时、VAE / decoder 成本、条件网络成本、显存峰值、P50/P95 延迟、吞吐和失败重试率。少了这些指标，“10 步”和“1 步”只是论文里的数字，不一定是产品里的速度。</p>
@@ -919,6 +940,12 @@
 </li>
 <li>
 <p><a class="link"   target="_blank" rel="noopener" href="https://arxiv.org/abs/2210.02747" >Flow Matching<i class="fa-solid fa-arrow-up-right ml-[0.2em] font-light align-text-top text-[0.7em] link-icon"></i></a>、<a class="link"   target="_blank" rel="noopener" href="https://arxiv.org/abs/2209.03003" >Rectified Flow<i class="fa-solid fa-arrow-up-right ml-[0.2em] font-light align-text-top text-[0.7em] link-icon"></i></a> 与 <a class="link"   target="_blank" rel="noopener" href="https://arxiv.org/abs/2410.07303" >Rectified Diffusion<i class="fa-solid fa-arrow-up-right ml-[0.2em] font-light align-text-top text-[0.7em] link-icon"></i></a>：理解路径和速度场重写为什么会影响少步采样。</p>
+</li>
+<li>
+<p><a class="link"   target="_blank" rel="noopener" href="https://arxiv.org/abs/2602.02493" >PixelGen<i class="fa-solid fa-arrow-up-right ml-[0.2em] font-light align-text-top text-[0.7em] link-icon"></i></a>、<a class="link"   target="_blank" rel="noopener" href="https://arxiv.org/abs/2511.20645" >PixelDiT<i class="fa-solid fa-arrow-up-right ml-[0.2em] font-light align-text-top text-[0.7em] link-icon"></i></a> 与 <a class="link"   target="_blank" rel="noopener" href="https://arxiv.org/abs/2608.16887" >Z-Image-Pixel<i class="fa-solid fa-arrow-up-right ml-[0.2em] font-light align-text-top text-[0.7em] link-icon"></i></a>：理解 VAE-free / pixel-space diffusion 如何把瓶颈从 autoencoder 转移到感知监督、像素 token 建模或阶段化后训练。</p>
+</li>
+<li>
+<p><a class="link"   target="_blank" rel="noopener" href="https://arxiv.org/abs/2410.06940" >REPA<i class="fa-solid fa-arrow-up-right ml-[0.2em] font-light align-text-top text-[0.7em] link-icon"></i></a>、<a class="link"   target="_blank" rel="noopener" href="https://arxiv.org/abs/2506.09229" >CREPA<i class="fa-solid fa-arrow-up-right ml-[0.2em] font-light align-text-top text-[0.7em] link-icon"></i></a> 与 <a class="link"   target="_blank" rel="noopener" href="https://arxiv.org/abs/2509.09547" >Align4Gen<i class="fa-solid fa-arrow-up-right ml-[0.2em] font-light align-text-top text-[0.7em] link-icon"></i></a>：理解 DINO / VFM 表示对齐怎样改变训练监督，而不是直接改变采样器。</p>
 </li>
 <li>
 <p><a class="link"   target="_blank" rel="noopener" href="https://lilianweng.github.io/posts/2021-07-11-diffusion-models/" >Lil’Log：What are Diffusion Models?<i class="fa-solid fa-arrow-up-right ml-[0.2em] font-light align-text-top text-[0.7em] link-icon"></i></a>。</p>
@@ -1096,7 +1123,7 @@
 	<div class="post-toc">
 		<div class="toc-title">On this page</div>
 		<div class="page-title">扩散模型：扩散方法怎么选：先判断你在改哪一层成本</div>
-		<ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%88%E5%AE%9A%E8%BE%B9%E7%95%8C"><span class="nav-text"> 先定边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B8%8D%E9%87%8D%E8%AE%AD%E6%97%B6%E5%85%88%E6%8A%8A%E9%87%87%E6%A0%B7%E5%99%A8%E6%A6%A8%E5%B9%B2"><span class="nav-text"> 不重训时，先把采样器榨干</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E5%88%B0-8-%E6%AD%A5%E6%97%B6%E7%9C%8B%E5%AD%A6%E7%94%9F%E6%9C%89%E6%B2%A1%E6%9C%89%E7%BB%A7%E6%89%BF%E6%95%99%E5%B8%88%E7%9A%84%E7%BA%A0%E9%94%99%E8%83%BD%E5%8A%9B"><span class="nav-text"> 4 到 8 步时，看学生有没有继承教师的纠错能力</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%88%B0-2-%E6%AD%A5%E6%97%B6%E9%97%AE%E9%A2%98%E5%B7%B2%E7%BB%8F%E4%B8%8D%E6%98%AF%E6%99%AE%E9%80%9A%E6%B1%82%E8%A7%A3%E5%99%A8%E9%97%AE%E9%A2%98"><span class="nav-text"> 1 到 2 步时，问题已经不是普通求解器问题</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%96%B0%E8%AE%AD%E7%BB%83%E5%BA%95%E5%BA%A7%E6%97%B6flow-%E5%92%8C-rectified-%E8%B7%AF%E7%BA%BF%E6%98%AF%E5%9C%A8%E9%87%8D%E7%94%BB%E8%B7%AF%E5%BE%84"><span class="nav-text"> 新训练底座时，Flow 和 Rectified 路线是在重画路径</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%8C%89%E7%BA%A6%E6%9D%9F%E9%80%89%E8%80%8C%E4%B8%8D%E6%98%AF%E6%8C%89%E5%90%8D%E6%B0%94%E9%80%89"><span class="nav-text"> 按约束选，而不是按名气选</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E7%9C%8B%E5%A4%B1%E8%B4%A5%E6%A1%B6"><span class="nav-text"> 验收看失败桶</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%A4%96%E9%83%A8%E6%9D%90%E6%96%99"><span class="nav-text"> 外部材料</span></a></li></ol>
+		<ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%88%E5%AE%9A%E8%BE%B9%E7%95%8C"><span class="nav-text"> 先定边界</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B8%8D%E9%87%8D%E8%AE%AD%E6%97%B6%E5%85%88%E6%8A%8A%E9%87%87%E6%A0%B7%E5%99%A8%E6%A6%A8%E5%B9%B2"><span class="nav-text"> 不重训时，先把采样器榨干</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E5%88%B0-8-%E6%AD%A5%E6%97%B6%E7%9C%8B%E5%AD%A6%E7%94%9F%E6%9C%89%E6%B2%A1%E6%9C%89%E7%BB%A7%E6%89%BF%E6%95%99%E5%B8%88%E7%9A%84%E7%BA%A0%E9%94%99%E8%83%BD%E5%8A%9B"><span class="nav-text"> 4 到 8 步时，看学生有没有继承教师的纠错能力</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%88%B0-2-%E6%AD%A5%E6%97%B6%E9%97%AE%E9%A2%98%E5%B7%B2%E7%BB%8F%E4%B8%8D%E6%98%AF%E6%99%AE%E9%80%9A%E6%B1%82%E8%A7%A3%E5%99%A8%E9%97%AE%E9%A2%98"><span class="nav-text"> 1 到 2 步时，问题已经不是普通求解器问题</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%96%B0%E8%AE%AD%E7%BB%83%E5%BA%95%E5%BA%A7%E6%97%B6flow-%E5%92%8C-rectified-%E8%B7%AF%E7%BA%BF%E6%98%AF%E5%9C%A8%E9%87%8D%E7%94%BB%E8%B7%AF%E5%BE%84"><span class="nav-text"> 新训练底座时，Flow 和 Rectified 路线是在重画路径</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E7%93%B6%E9%A2%88%E5%9C%A8-vae-%E6%97%B6%E7%9C%8B%E8%A1%A8%E7%A4%BA%E7%A9%BA%E9%97%B4"><span class="nav-text"> 瓶颈在 VAE 时，看表示空间</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%8C%89%E7%BA%A6%E6%9D%9F%E9%80%89%E8%80%8C%E4%B8%8D%E6%98%AF%E6%8C%89%E5%90%8D%E6%B0%94%E9%80%89"><span class="nav-text"> 按约束选，而不是按名气选</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%AA%8C%E6%94%B6%E7%9C%8B%E5%A4%B1%E8%B4%A5%E6%A1%B6"><span class="nav-text"> 验收看失败桶</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%A4%96%E9%83%A8%E6%9D%90%E6%96%99"><span class="nav-text"> 外部材料</span></a></li></ol>
 
 	</div>
 </div>
@@ -1124,11 +1151,11 @@
                 
                 <p class="post-count space-x-0.5">
                     <span>
-                        607 posts in total
+                        619 posts in total
                     </span>
                     
                         <span>
-                            2449.4k words in total
+                            2515.3k words in total
                         </span>
                     
                 </p>
